@@ -8,6 +8,8 @@
 
 默认镜像是 `ghcr.io/6kmfi6hp/opencode2api:latest`。Fork 或私有构建可以用 `OPENCODE2API_IMAGE` 覆盖。
 
+需要 Surfshark WireGuard 出口池（替代 WARP）时见 [`deploy/surfshark/`](../surfshark/README.md)。
+
 ## 通用变量
 
 ```bash

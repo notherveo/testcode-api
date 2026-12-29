@@ -1,0 +1,21 @@
+# Surfshark WireGuard -> local SOCKS5 egress pool for opencode2api.
+# Build happens on the VPS (docker compose up --build).
+FROM alpine:3.20 AS fetch
+ARG TARGETARCH=amd64
+ARG WIREPROXY_VERSION=v1.1.3
+RUN apk add --no-cache curl ca-certificates
+RUN set -eux; \
+    arch="${TARGETARCH:-amd64}"; \
+    case "$arch" in amd64|arm64) ;; *) arch=amd64 ;; esac; \
+    mkdir -p /out; \
+    curl -fsSL "https://github.com/pufferffish/wireproxy/releases/download/${WIREPROXY_VERSION}/wireproxy_linux_${arch}.tar.gz" -o /tmp/wireproxy.tgz; \
+    tar -xzf /tmp/wireproxy.tgz -C /out; \
+    test -x /out/wireproxy; \
+    chmod 0755 /out/wireproxy
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates
+COPY --from=fetch /out/wireproxy /usr/local/bin/wireproxy
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod 0755 /usr/local/bin/entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

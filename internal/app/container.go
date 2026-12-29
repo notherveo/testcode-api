@@ -187,9 +187,29 @@ func writeInitialConfig(path, examplePath string) error {
 	return nil
 }
 
+// parseSocks5Addrs splits OPENCODE2API_SOCKS5_ADDR into unique non-empty
+// addresses. Comma, whitespace and newline all separate entries so a multi-egress
+// pool (one wireproxy SOCKS5 port per Surfshark WireGuard profile) can be seeded
+// from a single env var.
+func parseSocks5Addrs(raw string) []string {
+	out := make([]string, 0, 4)
+	seen := map[string]bool{}
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	}) {
+		addr := strings.TrimSpace(part)
+		if addr == "" || seen[addr] {
+			continue
+		}
+		seen[addr] = true
+		out = append(out, addr)
+	}
+	return out
+}
+
 func initialConfigBytes(examplePath string) ([]byte, error) {
-	addr := strings.TrimSpace(os.Getenv("OPENCODE2API_SOCKS5_ADDR"))
-	if addr == "" {
+	addrs := parseSocks5Addrs(os.Getenv("OPENCODE2API_SOCKS5_ADDR"))
+	if len(addrs) == 0 {
 		data, err := os.ReadFile(examplePath)
 		if err != nil {
 			return nil, fmt.Errorf("read example config: %w", err)
@@ -197,7 +217,27 @@ func initialConfigBytes(examplePath string) ([]byte, error) {
 		return data, nil
 	}
 
-	name := envString("OPENCODE2API_SOCKS5_NAME", "proxy")
+	baseName := envString("OPENCODE2API_SOCKS5_NAME", "proxy")
+	proxies := make([]map[string]string, 0, len(addrs))
+	for i, addr := range addrs {
+		name := baseName
+		if i > 0 {
+			name = fmt.Sprintf("%s-%d", baseName, i+1)
+		}
+		proxies = append(proxies, map[string]string{
+			"name":     name,
+			"addr":     addr,
+			"username": "",
+			"password": "",
+		})
+	}
+	active := addrs[0]
+	if len(addrs) > 1 {
+		// Multiple exits: round-robin with per-session sticky routing. On a
+		// repeated 429 the gateway invalidates the session binding and the retry
+		// lands on another Surfshark exit (the auto-reset behaviour).
+		active = socks5RR
+	}
 	cfg := map[string]any{
 		"model_alias": map[string]string{
 			"deepseek-v4-flash": "deepseek-v4-flash-free",
@@ -213,13 +253,11 @@ func initialConfigBytes(examplePath string) ([]byte, error) {
 			"high":    "high",
 		},
 		"force_disable_thinking": false,
-		"socks5_proxies": []map[string]string{{
-			"name":     name,
-			"addr":     addr,
-			"username": "",
-			"password": "",
-		}},
-		"active_socks5": addr,
+		"socks5_proxies":         proxies,
+		"active_socks5":          active,
+	}
+	if len(addrs) > 1 {
+		cfg["socks5_sticky"] = true
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

@@ -270,8 +270,8 @@ In the container, the default log path is `/data/opencode2api.log` (persisted on
 | `OPENCODE2API_STATS` / `OPENCODE2API_STATS_FILE` | none | `-stats-file` |
 | `OPENCODE2API_LOG_LEVEL` | `info` | `-log-level` |
 | `OPENCODE2API_LOG_STDOUT` | `true` | `-log-stdout` |
-| `OPENCODE2API_SOCKS5_ADDR` | *(unset)* | bootstraps a SOCKS5 entry in `config.json` when set |
-| `OPENCODE2API_SOCKS5_NAME` | `proxy` | name of the bootstrapped SOCKS5 entry |
+| `OPENCODE2API_SOCKS5_ADDR` | *(unset)* | bootstraps SOCKS5 entries in `config.json` when set; comma/whitespace-separated list adds one proxy per address and sets `active_socks5: __round_robin__` (+ `socks5_sticky: true`) when more than one |
+| `OPENCODE2API_SOCKS5_NAME` | `proxy` | base name of the bootstrapped SOCKS5 entries (`name`, `name-2`, ...) |
 | `OPENCODE2API_CONTAINER` | *(unset)* | when true, enables container bootstrap: defaults the config path to `/data/config.json`, creates the initial config, chowns `/data`, and drops to UID/GID `65532`. The image sets it; leave it unset on bare metal |
 
 The runtime image is built `FROM scratch`: no shell, package manager, or `wget`. It starts as root only long enough to create the initial config, fix `/data` ownership, and drop to UID/GID `65532`; the Docker healthcheck calls the binary's own `-healthcheck` probe. Diagnose with `docker logs` or the admin panel — `docker exec ... sh` is unavailable.

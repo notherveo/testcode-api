@@ -86,6 +86,52 @@ func TestWriteInitialConfig_SOCKS5(t *testing.T) {
 	}
 }
 
+func TestWriteInitialConfig_SOCKS5MultiAddr(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("OPENCODE2API_SOCKS5_ADDR", "surfshark-egress:1080, surfshark-egress:1081\nsurfshark-egress:1082,surfshark-egress:1080")
+	t.Setenv("OPENCODE2API_SOCKS5_NAME", "surfshark")
+
+	target := filepath.Join(dir, "config.json")
+	if err := writeInitialConfig(target, filepath.Join(dir, "missing-example.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	var cfg struct {
+		Socks5Proxies []struct {
+			Name string `json:"name"`
+			Addr string `json:"addr"`
+		} `json:"socks5_proxies"`
+		ActiveSocks5 string `json:"active_socks5"`
+		Socks5Sticky *bool  `json:"socks5_sticky"`
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("invalid generated JSON: %v\n%s", err, data)
+	}
+	if cfg.ActiveSocks5 != "__round_robin__" {
+		t.Errorf("active_socks5 = %q, want __round_robin__", cfg.ActiveSocks5)
+	}
+	if cfg.Socks5Sticky == nil || !*cfg.Socks5Sticky {
+		t.Errorf("socks5_sticky = %v, want true", cfg.Socks5Sticky)
+	}
+	if len(cfg.Socks5Proxies) != 3 {
+		t.Fatalf("socks5_proxies len = %d, want 3 (duplicate dropped)", len(cfg.Socks5Proxies))
+	}
+	want := []struct{ name, addr string }{
+		{"surfshark", "surfshark-egress:1080"},
+		{"surfshark-2", "surfshark-egress:1081"},
+		{"surfshark-3", "surfshark-egress:1082"},
+	}
+	for i, w := range want {
+		if cfg.Socks5Proxies[i].Name != w.name || cfg.Socks5Proxies[i].Addr != w.addr {
+			t.Errorf("proxy[%d] = %+v, want %+v", i, cfg.Socks5Proxies[i], w)
+		}
+	}
+}
+
 func TestProbeHealth(t *testing.T) {
 	var gotPath string
 	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

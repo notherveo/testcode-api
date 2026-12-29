@@ -4,6 +4,8 @@
 
 提供直连、Tor、WARP 三套 compose 模版，启动命令、环境变量与 volume 重置（切换代理）说明见 [`deploy/compose/README.md`](../deploy/compose/README.md)。
 
+用 Surfshark WireGuard 多出口池替代 WARP 的 VPS 部署见 [`deploy/surfshark/README.md`](../deploy/surfshark/README.md)（提供 `setup.sh`，按 `.conf` 数量生成 SOCKS5 轮询列表）。
+
 ## 使用 release 二进制
 
 从 GitHub Releases 下载对应系统的包：
