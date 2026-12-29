@@ -36,6 +36,8 @@ services:
       OPENCODE2API_PASSWORD: ${OPENCODE2API_PASSWORD:-change-me}
       OPENCODE2API_SOCKS5_NAME: surfshark
       OPENCODE2API_SOCKS5_ADDR: ${OPENCODE2API_SOCKS5_ADDR:?run setup.sh to build the Surfshark SOCKS5 list}
+      # Route every request to free-tier models, and list only free models.
+      OPENCODE2API_FORCE_FREE: "true"
     volumes:
       - opencode2api-data:/data
 
