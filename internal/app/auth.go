@@ -3,12 +3,14 @@ package app
 import (
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/json"
 	"encoding/base64"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/6Kmfi6HP/opencode2api/internal/config"
 	"github.com/6Kmfi6HP/opencode2api/internal/modelsdev"
 )
 
@@ -352,6 +354,9 @@ func extractUpstreamAuth(r *http.Request) UpstreamAuth {
 	if adminPassword != "" && subtle.ConstantTimeCompare([]byte(token), []byte(adminPassword)) == 1 {
 		return UpstreamAuth{Mode: AuthRouteAdmin, Source: "admin"}
 	}
+	if matchClientAPIKey(token) {
+		return UpstreamAuth{Mode: AuthRoutePublic, Source: "client_key:" + hashSessionRouteKey(token)}
+	}
 	// go:/zen: 前缀路由：去掉前缀后剩余部分仍需是有效 key（sk- 开头）
 	if rest, ok := strings.CutPrefix(token, "go:"); ok && isValidOpenCodeKey(rest) {
 		return UpstreamAuth{Token: rest, Mode: AuthRouteGo, Source: source}
@@ -364,6 +369,55 @@ func extractUpstreamAuth(r *http.Request) UpstreamAuth {
 		return UpstreamAuth{Token: token, Mode: AuthRouteAuto, Source: source}
 	}
 	return UpstreamAuth{Mode: AuthRoutePublic, Source: source}
+}
+
+func parseClientAPIKeys(raw string) []string {
+	out := make([]string, 0, 4)
+	seen := map[string]bool{}
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	}) {
+		k := strings.TrimSpace(part)
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	return out
+}
+
+func matchClientAPIKey(token string) bool {
+	if token == "" {
+		return false
+	}
+	for _, allowed := range config.ClientAPIKeys() {
+		if allowed != "" && subtle.ConstantTimeCompare([]byte(token), []byte(allowed)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func authorizeClientRequest(w http.ResponseWriter, r *http.Request) (UpstreamAuth, bool) {
+	auth := extractUpstreamAuth(r)
+	if !config.RequireAPIKey() {
+		return auth, true
+	}
+	if auth.Mode == AuthRouteAdmin || strings.HasPrefix(auth.Source, "client_key:") {
+		return auth, true
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("WWW-Authenticate", `Bearer realm="opencode2api"`)
+	w.WriteHeader(http.StatusUnauthorized)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]any{
+			"message": "Invalid or missing API key",
+			"type":    "invalid_request_error",
+			"code":    "invalid_api_key",
+		},
+	})
+	return auth, false
 }
 
 // isValidOpenCodeKey 只认 opencode 自己的 key 前缀（sk- 与 oc_sk- 都属同一

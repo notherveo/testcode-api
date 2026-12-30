@@ -13,8 +13,13 @@ type Snapshot struct {
 	MaxTokensCap         int
 	MaxTokensCapPerModel map[string]int
 	ReasoningEffortMap   map[string]string
-	ForceDisableThinking bool
-	ForceFree            bool
+	ForceDisableThinking   bool
+	ForceFree              bool
+	ClientAPIKeys          []string
+	RequireAPIKey          bool
+	DefaultReasoningEffort string
+	BotMode                bool
+	DiscordWebhookURL      string
 	PromptCacheRetention string
 	CacheBreakpoints     bool
 	TextOnlyModels       []string
@@ -113,6 +118,39 @@ func ForceDisableThinking() bool {
 // ForceFree reports whether all requests must use free-tier model variants.
 func ForceFree() bool {
 	return Get().ForceFree
+}
+
+// ClientAPIKeys returns a copy of the configured gateway client API keys.
+func ClientAPIKeys() []string {
+	keys := Get().ClientAPIKeys
+	if len(keys) == 0 {
+		return nil
+	}
+	cp := make([]string, len(keys))
+	copy(cp, keys)
+	return cp
+}
+
+// RequireAPIKey reports whether gateway client API keys are enforced.
+func RequireAPIKey() bool {
+	s := Get()
+	return s.RequireAPIKey || len(s.ClientAPIKeys) > 0
+}
+
+// DefaultReasoningEffort returns the default reasoning_effort injected when
+// clients do not specify one.
+func DefaultReasoningEffort() string {
+	return Get().DefaultReasoningEffort
+}
+
+// BotMode reports whether Discord-bot token/cache optimizations are enabled.
+func BotMode() bool {
+	return Get().BotMode
+}
+
+// DiscordWebhookURL returns the Discord webhook URL for node health alerts.
+func DiscordWebhookURL() string {
+	return Get().DiscordWebhookURL
 }
 
 // StreamEmptyRetryMax reports how many times the claude→responses stream may

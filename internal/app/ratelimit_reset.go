@@ -18,38 +18,144 @@ var (
 	reResetsAt = regexp.MustCompile(`(?i)(?:resets?|retry) at\s+([0-9T:\-Z\s]+)`)
 )
 
-// extractRateLimitReset 从响应头与 Body 中解析上游返回的限流恢复时间，
-// 返回标准格式的人类可读字符串，未获取到时返回空字符串。
-func extractRateLimitReset(header http.Header, body []byte) string {
-	// 1. 优先从标准与常见速率限制响应头提取
+// extractRateLimitResetTime parses both the absolute reset timestamp (if any)
+// and the human-readable reset summary from headers and body.
+func extractRateLimitResetTime(header http.Header, body []byte) (time.Time, string) {
+	now := time.Now()
 	if header != nil {
-		headersToCheck := []string{
+		for _, h := range []string{
 			"Retry-After",
 			"X-Ratelimit-Reset",
 			"Ratelimit-Reset",
 			"X-Rate-Limit-Reset",
 			"X-Ratelimit-Reset-Tokens",
 			"X-Ratelimit-Reset-Requests",
-		}
-		for _, h := range headersToCheck {
+		} {
 			val := strings.TrimSpace(header.Get(h))
 			if val == "" {
 				continue
 			}
-			if formatted := formatResetTimeValue(val); formatted != "" {
-				return formatted
+			if until, formatted := parseResetTimeValue(val, now); formatted != "" {
+				return until, formatted
 			}
 		}
 	}
-
-	// 2. 从响应体 Body 中解析
 	if len(body) > 0 {
-		if formatted := extractResetFromBody(body); formatted != "" {
-			return formatted
+		if until, formatted := extractResetTimeFromBody(body, now); formatted != "" {
+			return until, formatted
 		}
 	}
+	return time.Time{}, ""
+}
 
-	return ""
+func parseResetTimeValue(v string, now time.Time) (time.Time, string) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return time.Time{}, ""
+	}
+	if f, err := strconv.ParseFloat(v, 64); err == nil {
+		sec := int64(f)
+		if sec > 1000000000 && sec < 10000000000 {
+			t := time.Unix(sec, 0)
+			return t, formatFutureTime(t, now)
+		}
+		if sec >= 1000000000000 {
+			t := time.UnixMilli(sec)
+			return t, formatFutureTime(t, now)
+		}
+		if f > 0 {
+			d := time.Duration(f * float64(time.Second))
+			target := now.Add(d)
+			return target, fmt.Sprintf("in %s (at %s)", d.Round(time.Second).String(), target.UTC().Format("2006-01-02 15:04:05 UTC"))
+		}
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return t, formatFutureTime(t, now)
+	}
+	if d, err := time.ParseDuration(v); err == nil && d > 0 {
+		target := now.Add(d)
+		return target, fmt.Sprintf("in %s (at %s)", d.Round(time.Second).String(), target.UTC().Format("2006-01-02 15:04:05 UTC"))
+	}
+	return time.Time{}, v
+}
+
+func extractResetTimeFromBody(body []byte, now time.Time) (time.Time, string) {
+	var m map[string]any
+	if err := json.Unmarshal(body, &m); err == nil {
+		candidates := []any{
+			m["resets_at"],
+			m["reset_at"],
+			m["reset_time"],
+			m["retry_after"],
+			m["reset_after"],
+		}
+		if errObj, ok := m["error"].(map[string]any); ok {
+			candidates = append(candidates,
+				errObj["resets_at"],
+				errObj["reset_at"],
+				errObj["reset_time"],
+				errObj["retry_after"],
+				errObj["reset_after"],
+			)
+			if msg, ok := errObj["message"].(string); ok {
+				if until, parsed := extractResetTimeFromText(msg, now); parsed != "" {
+					return until, parsed
+				}
+			}
+		}
+		for _, c := range candidates {
+			if c == nil {
+				continue
+			}
+			var strVal string
+			switch val := c.(type) {
+			case float64:
+				strVal = strconv.FormatFloat(val, 'f', -1, 64)
+			case int64:
+				strVal = strconv.FormatInt(val, 10)
+			case int:
+				strVal = strconv.Itoa(val)
+			case string:
+				strVal = val
+			}
+			if strVal != "" {
+				if until, formatted := parseResetTimeValue(strVal, now); formatted != "" {
+					return until, formatted
+				}
+			}
+		}
+		if msg, ok := m["message"].(string); ok {
+			if until, parsed := extractResetTimeFromText(msg, now); parsed != "" {
+				return until, parsed
+			}
+		}
+	}
+	return extractResetTimeFromText(string(body), now)
+}
+
+func extractResetTimeFromText(text string, now time.Time) (time.Time, string) {
+	if matches := reTryAgainIn.FindStringSubmatch(text); len(matches) > 1 {
+		durStr := normalizeDurationString(strings.TrimSpace(matches[1]))
+		if until, formatted := parseResetTimeValue(durStr, now); formatted != "" {
+			return until, formatted
+		}
+		return time.Time{}, "in " + matches[1]
+	}
+	if matches := reResetsAt.FindStringSubmatch(text); len(matches) > 1 {
+		timeStr := strings.TrimSpace(matches[1])
+		if until, formatted := parseResetTimeValue(timeStr, now); formatted != "" {
+			return until, formatted
+		}
+		return time.Time{}, timeStr
+	}
+	return time.Time{}, ""
+}
+
+// extractRateLimitReset 从响应头与 Body 中解析上游返回的限流恢复时间，
+// 返回标准格式的人类可读字符串，未获取到时返回空字符串。
+func extractRateLimitReset(header http.Header, body []byte) string {
+	_, formatted := extractRateLimitResetTime(header, body)
+	return formatted
 }
 
 // formatResetTimeValue 解析时间值（支持 Unix 秒/毫秒、相对秒数、HTTP-Date、Go 时长字符串）

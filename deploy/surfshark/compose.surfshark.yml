@@ -38,6 +38,13 @@ services:
       OPENCODE2API_SOCKS5_ADDR: ${OPENCODE2API_SOCKS5_ADDR:?run setup.sh to build the Surfshark SOCKS5 list}
       # Route every request to free-tier models, and list only free models.
       OPENCODE2API_FORCE_FREE: "true"
+      # Bot API key gate + reasoning/cache defaults + Discord node monitor webhook.
+      OPENCODE2API_API_KEYS: ${OPENCODE2API_API_KEYS:-}
+      OPENCODE2API_REQUIRE_API_KEY: ${OPENCODE2API_REQUIRE_API_KEY:-true}
+      OPENCODE2API_DEFAULT_REASONING_EFFORT: ${OPENCODE2API_DEFAULT_REASONING_EFFORT:-medium}
+      OPENCODE2API_MAX_TOKENS_CAP: ${OPENCODE2API_MAX_TOKENS_CAP:-4096}
+      OPENCODE2API_BOT_MODE: ${OPENCODE2API_BOT_MODE:-true}
+      OPENCODE2API_DISCORD_WEBHOOK: ${OPENCODE2API_DISCORD_WEBHOOK:-}
     volumes:
       - opencode2api-data:/data
 

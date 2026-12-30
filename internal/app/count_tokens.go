@@ -167,7 +167,10 @@ func claudeCountTokensHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	auth := extractUpstreamAuth(r)
+	auth, authOk := authorizeClientRequest(w, r)
+	if !authOk {
+		return
+	}
 	defer r.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(r.Body, 10*1024*1024))
 	if err != nil {

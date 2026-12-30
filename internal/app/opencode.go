@@ -818,14 +818,41 @@ func shouldRetryUpstreamStatus(status int) bool {
 	return status >= 500 && status < 600
 }
 
+func hasMultiProxyPool() (bool, int) {
+	socks5Mu.RLock()
+	defer socks5Mu.RUnlock()
+	if activeSocks5 == socks5RR && len(socks5Proxies) > 1 {
+		return true, len(socks5Proxies)
+	}
+	return false, len(socks5Proxies)
+}
+
+func hasAnyHealthyProxySnapshot() bool {
+	socks5Mu.RLock()
+	proxies := append([]Socks5Proxy(nil), socks5Proxies...)
+	socks5Mu.RUnlock()
+	return hasAnyHealthyProxy(proxies)
+}
+
 const (
-	maxUpstreamRetries = 3
-	max401Retries      = 3
+	maxUpstreamRetries    = 3
+	maxMultiProxyRetries  = 12
+	max401Retries         = 3
 )
 
 func maxAttemptsForUpstreamStatus(status int) int {
 	if status == http.StatusUnauthorized {
 		return max401Retries
+	}
+	return maxUpstreamRetries
+}
+
+func maxAttemptsForUpstreamStatusWithPool(status int, multiProxy bool, proxyCount int) int {
+	if status == http.StatusUnauthorized {
+		return max401Retries
+	}
+	if multiProxy {
+		return max(maxUpstreamRetries, min(proxyCount, maxMultiProxyRetries))
 	}
 	return maxUpstreamRetries
 }
@@ -877,7 +904,12 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 	var lastHeader http.Header
 	var lastBaseURL string
 	var sessionRotated bool
-	maxAttempts := max(maxUpstreamRetries, max401Retries)
+	multiProxy, proxyCount := hasMultiProxyPool()
+	effectiveRetries := maxUpstreamRetries
+	if multiProxy {
+		effectiveRetries = max(maxUpstreamRetries, min(proxyCount, maxMultiProxyRetries))
+	}
+	maxAttempts := max(effectiveRetries, max401Retries)
 	if poolEnabled() && keypoolMaxAttempts() > maxAttempts {
 		maxAttempts = keypoolMaxAttempts()
 	}
@@ -920,7 +952,7 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 		if pooled {
 			targetAuth = attemptAuth
 		}
-		baseURL, client := selectUpstreamTarget(targetAuth, bodyMap, upstreamHeaders, normalizedTransportScope(ocSession))
+		baseURL, client, selectedProxy := selectUpstreamTargetWithProxy(targetAuth, bodyMap, upstreamHeaders, normalizedTransportScope(ocSession))
 		lastBaseURL = baseURL
 		up, err := buildOCRequestWithSubpathAndProject(modelID, bodyMap, targetAuth, useGoEndpoint, baseURL, endpointSubpath, ocSession, requestProjectID, sessionState)
 		if err != nil {
@@ -937,6 +969,9 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 		resp, err := client.Do(up)
 		durationMs := time.Since(attemptStart).Milliseconds()
 		if err != nil {
+			if selectedProxy.Addr != "" {
+				markProxyDead(selectedProxy, err, false)
+			}
 			lastErr = err
 			lastStatus = 0
 			if pooled {
@@ -944,7 +979,7 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 				statsx.RecordKeyUsage(keyID, 0, truncateKeyErr(err.Error()))
 			}
 			retryReason := "transport_error"
-			canRetry := attempt+1 < maxUpstreamRetries
+			canRetry := attempt+1 < effectiveRetries
 			if !canRetry {
 				retryReason = ""
 			}
@@ -974,6 +1009,9 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 			break
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			if selectedProxy.Addr != "" {
+				markProxySuccess(selectedProxy)
+			}
 			if pooled {
 				reportKeyResult(keyID, resp.StatusCode, nil)
 				statsx.RecordKeyUsage(keyID, resp.StatusCode, "")
@@ -1001,6 +1039,9 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 		}
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 		resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests && selectedProxy.Addr != "" {
+			markProxyRateLimited(selectedProxy, resp.Header, errBody, false)
+		}
 		var resetInfo string
 		if resp.StatusCode == http.StatusTooManyRequests {
 			resetInfo = extractRateLimitReset(resp.Header, errBody)
@@ -1016,7 +1057,7 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 			statsx.RecordKeyUsage(keyID, resp.StatusCode, string(truncateKeyErrBytes(errBody)))
 		}
 		nonRetryable := isNonRetryableUpstreamError(resp.StatusCode, errBody)
-		canRetry := !nonRetryable && shouldRetryUpstreamStatus(resp.StatusCode) && attempt+1 < maxAttemptsForUpstreamStatus(resp.StatusCode)
+		canRetry := !nonRetryable && shouldRetryUpstreamStatus(resp.StatusCode) && attempt+1 < maxAttemptsForUpstreamStatusWithPool(resp.StatusCode, multiProxy, proxyCount)
 		retryReason := ""
 		if canRetry {
 			retryReason = fmt.Sprintf("status_%d", resp.StatusCode)
@@ -1066,24 +1107,29 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 		lastHeader = resp.Header
 		lastErr = fmt.Errorf("upstream error")
 		if !canRetry {
+			if multiProxy && resp.StatusCode == http.StatusTooManyRequests {
+				invalidateUpstreamTarget(targetAuth, bodyMap, upstreamHeaders, ocSession)
+			}
 			break
 		}
-		// 429 重试退避：上游错误信息明确要求 "Please retry after a brief
-		// wait"，立即重发只会在同一限速窗口内反复撞限。Retry-After 优先
-		// （cap 5s），缺省 (attempt+1)s 递增；尊重 ctx 取消。
+		// 429 重试退避：多出口代理池有健康节点时零延迟直接切换健康节点；
+		// 仅在单出口或全池冷却时退避，避免无效空转。
 		if resp.StatusCode == http.StatusTooManyRequests {
-			if backoff := upstream429Backoff(attempt, resp.Header.Get("Retry-After")); backoff > 0 {
-				backoffArgs := []any{
-					"attempt", attempt, "backoff_ms", backoff.Milliseconds(),
-				}
-				if resetInfo != "" {
-					backoffArgs = append(backoffArgs, "rate_limit_reset", resetInfo)
-				}
-				log.Info("upstream 429 backoff before retry", backoffArgs...)
-				select {
-				case <-ctx.Done():
-					return nil, 0, nil, ctx.Err()
-				case <-time.After(backoff):
+			skipBackoff := multiProxy && hasAnyHealthyProxySnapshot()
+			if !skipBackoff {
+				if backoff := upstream429Backoff(attempt, resp.Header.Get("Retry-After")); backoff > 0 {
+					backoffArgs := []any{
+						"attempt", attempt, "backoff_ms", backoff.Milliseconds(),
+					}
+					if resetInfo != "" {
+						backoffArgs = append(backoffArgs, "rate_limit_reset", resetInfo)
+					}
+					log.Info("upstream 429 backoff before retry", backoffArgs...)
+					select {
+					case <-ctx.Done():
+						return nil, 0, nil, ctx.Err()
+					case <-time.After(backoff):
+					}
 				}
 			}
 			if rotateSessionOn429 {
@@ -1110,12 +1156,9 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 				continue
 			}
 		}
-		// 429/5xx 首次失败保 sticky:免费层 429 常为按出口 IP 的瞬时限流,
-		// 同出口重试保留 prompt 缓存亲和;仅当同一请求连续失败(attempt>=1)
-		// 才切断 sticky 换出口,说明该出口持续异常。transport_error 分支
-		// 保持立即 invalidate(真连接故障)。
-		if attempt >= 1 {
-			// 同上: 用解析后的 ocSession,与本次绑定 sticky 的键一致。
+		// 多出口代理池首次 429/5xx 即切断 sticky 换健康出口，不重打同一个已限流节点；
+		// 单出口/多域名场景保留 attempt>=1 才解绑，兼容既有 prompt 缓存亲和契约。
+		if multiProxy || attempt >= 1 {
 			invalidateUpstreamTarget(targetAuth, bodyMap, upstreamHeaders, ocSession)
 		}
 		client.CloseIdleConnections()

@@ -1144,7 +1144,10 @@ func listModelsHandler(w http.ResponseWriter, r *http.Request) {
 	// 保存别名快照；目录权限仍按真实上游模型判断，最后再替换为客户端可见名称。
 	aliases := getModelAliasMap()
 
-	auth := extractUpstreamAuth(r)
+	auth, authOk := authorizeClientRequest(w, r)
+	if !authOk {
+		return
+	}
 	var combinedModels []ModelInfo
 	switch {
 	case auth.shouldUseGoCatalog():
@@ -1608,10 +1611,20 @@ func convertRequest(req *OpenAIRequest) map[string]any {
 			converted["thinking"] = buildUpstreamThinking(req.ExtraBody["thinking"])
 		}
 	}
-	// 处理 reasoning_effort（含从 thinking.budget_tokens 推导）
+	// 处理 reasoning_effort（含从 thinking.budget_tokens 推导与默认推理档）
 	effort := req.ReasoningEffort
 	if effort == "" && !isThinkingDisabled(req.Thinking) {
 		effort = reasoningEffortFromThinking(req.Thinking)
+	}
+	if effort == "" && !config.ForceDisableThinking() && !isThinkingDisabled(req.Thinking) &&
+		(req.ExtraBody == nil || (!isThinkingDisabled(req.ExtraBody["thinking"]) && req.ExtraBody["reasoning_effort"] == nil)) {
+		if def := strings.TrimSpace(config.DefaultReasoningEffort()); def != "" && !strings.EqualFold(def, "off") && !strings.EqualFold(def, "none") {
+			if config.BotMode() && req.Temperature != nil && *req.Temperature == 0 {
+				effort = "low"
+			} else {
+				effort = def
+			}
+		}
 	}
 	if !config.ForceDisableThinking() && effort != "" {
 		effortMap := config.ReasoningEffortMap()
@@ -2047,48 +2060,50 @@ func contentPromptCacheKey(m map[string]any) string {
 	// 第一条 user 消息（chat.messages 或 responses.input）的前 8KB：同一会话
 	// 的首条 user 消息恒定，又是 prompts 中首个动态段——参与哈希才能区分
 	// 不同用户/会话，仅靠 system+tools 会让整个匿名池撞同一 key。
-	if msgs, ok := m["messages"].([]any); ok {
-		for _, im := range msgs {
-			if mm, ok := im.(map[string]any); ok && mm["role"] == "user" {
-				content := mm["content"]
-				var text string
-				switch c := content.(type) {
-				case string:
-					text = strings.TrimSpace(volatileTokenCountRe.ReplaceAllString(c, ""))
-				case []any:
-					// 跳过整段 system-reminder 注入块与计数块,取稳定请求文本。
-					text = stableUserTextFromParts(c)
-				}
-				if len(text) > 8192 {
-					text = text[:8192]
-				}
-				if text != "" {
-					parts = append(parts, "first_user:"+text)
-					break
+	if !config.BotMode() {
+		if msgs, ok := m["messages"].([]any); ok {
+			for _, im := range msgs {
+				if mm, ok := im.(map[string]any); ok && mm["role"] == "user" {
+					content := mm["content"]
+					var text string
+					switch c := content.(type) {
+					case string:
+						text = strings.TrimSpace(volatileTokenCountRe.ReplaceAllString(c, ""))
+					case []any:
+						// 跳过整段 system-reminder 注入块与计数块,取稳定请求文本。
+						text = stableUserTextFromParts(c)
+					}
+					if len(text) > 8192 {
+						text = text[:8192]
+					}
+					if text != "" {
+						parts = append(parts, "first_user:"+text)
+						break
+					}
 				}
 			}
 		}
-	}
-	if input, ok := m["input"].([]any); ok {
-		for _, im := range input {
-			if mm, ok := im.(map[string]any); ok {
-				role, _ := mm["role"].(string)
-				if role != "user" {
-					continue
-				}
-				var text string
-				if c, ok := mm["content"].([]any); ok {
-					// 跳过整段 system-reminder 注入块与计数块,取稳定请求文本。
-					text = stableUserTextFromParts(c)
-				} else if s, ok := mm["content"].(string); ok {
-					text = strings.TrimSpace(volatileTokenCountRe.ReplaceAllString(s, ""))
-				}
-				if len(text) > 8192 {
-					text = text[:8192]
-				}
-				if text != "" {
-					parts = append(parts, "first_user:"+text)
-					break
+		if input, ok := m["input"].([]any); ok {
+			for _, im := range input {
+				if mm, ok := im.(map[string]any); ok {
+					role, _ := mm["role"].(string)
+					if role != "user" {
+						continue
+					}
+					var text string
+					if c, ok := mm["content"].([]any); ok {
+						// 跳过整段 system-reminder 注入块与计数块,取稳定请求文本。
+						text = stableUserTextFromParts(c)
+					} else if s, ok := mm["content"].(string); ok {
+						text = strings.TrimSpace(volatileTokenCountRe.ReplaceAllString(s, ""))
+					}
+					if len(text) > 8192 {
+						text = text[:8192]
+					}
+					if text != "" {
+						parts = append(parts, "first_user:"+text)
+						break
+					}
 				}
 			}
 		}

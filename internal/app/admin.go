@@ -120,6 +120,12 @@ func adminConfigHandler(w http.ResponseWriter, r *http.Request) {
 			"cache_control_breakpoints": cacheBreakpointsRT,
 			"socks5_sticky":             socks5StickyRT,
 			"text_only_models":          textOnlyModelsRT,
+			"api_keys":                  snap.ClientAPIKeys,
+			"require_api_key":           snap.RequireAPIKey,
+			"default_reasoning_effort":  snap.DefaultReasoningEffort,
+			"bot_mode":                  snap.BotMode,
+			"discord_webhook_url":       snap.DiscordWebhookURL,
+			"node_pool_health":          func() proxyPoolSummary { sum, _ := proxyPoolHealthSnapshot(); return sum }(),
 			"protocol_rules":            getProtocolRules(),
 			"key_pool":                  keyPoolRT,
 			"key_pool_status":           keyPoolStatus(),
@@ -221,6 +227,19 @@ func adminStatsHandler(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func proxyNodesStatusHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	summary, nodes := proxyPoolHealthSnapshot()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"summary": summary,
+		"nodes":   nodes,
+	})
 }
 
 func adminPageHandler(w http.ResponseWriter, r *http.Request) {

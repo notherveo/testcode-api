@@ -144,6 +144,8 @@ func Run() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	startProxyHealthMonitor(ctx)
+
 	<-ctx.Done()
 	slog.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -192,6 +194,7 @@ func buildMux() *http.ServeMux {
 		mux.HandleFunc("/api/stats", securityHeaders(logging.Middleware(requireAuth(requireCSRF(adminStatsHandler)))))
 		mux.HandleFunc("/api/key_parse", securityHeaders(logging.Middleware(requireAuth(requireCSRF(keyPoolParseHandler)))))
 		mux.HandleFunc("/api/key_status", securityHeaders(logging.Middleware(requireAuth(keyPoolStatusHandler))))
+		mux.HandleFunc("/api/nodes", securityHeaders(logging.Middleware(requireAuth(proxyNodesStatusHandler))))
 		mux.HandleFunc("/api/reload", securityHeaders(logging.Middleware(requireAuth(requireCSRF(reloadHandler)))))
 		mux.HandleFunc("/", securityHeaders(logging.Middleware(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/" {
@@ -310,7 +313,11 @@ func readJSONRequestBody(w http.ResponseWriter, r *http.Request) (auth UpstreamA
 		return auth, nil, false
 	}
 	defer r.Body.Close()
-	auth = extractUpstreamAuth(r)
+	var authOk bool
+	auth, authOk = authorizeClientRequest(w, r)
+	if !authOk {
+		return auth, nil, false
+	}
 	var err error
 	body, err = io.ReadAll(io.LimitReader(r.Body, 10*1024*1024))
 	if err != nil {

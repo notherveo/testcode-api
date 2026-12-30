@@ -164,6 +164,23 @@ type AppConfig struct {
 	// but the key authentication path is unchanged.
 	// Can also be enabled at runtime via OPENCODE2API_FORCE_FREE=1.
 	ForceFree            bool           `json:"force_free,omitempty"`
+	// ClientAPIKeys restricts inference endpoints (/v1/*, /inference/*) to
+	// matching bearer / x-api-key tokens when non-empty or when RequireAPIKey
+	// is true. Can also be set via OPENCODE2API_API_KEYS.
+	ClientAPIKeys []string `json:"api_keys,omitempty"`
+	// RequireAPIKey enforces ClientAPIKeys on inference endpoints when true.
+	RequireAPIKey *bool `json:"require_api_key,omitempty"`
+	// DefaultReasoningEffort injects a default reasoning_effort (e.g. "medium")
+	// when clients omit reasoning_effort / thinking. Can also be set via
+	// OPENCODE2API_DEFAULT_REASONING_EFFORT.
+	DefaultReasoningEffort string `json:"default_reasoning_effort,omitempty"`
+	// BotMode enables Discord-bot-oriented quota savings (shared system+tools
+	// prompt_cache_key without per-user cache busting, bot-slot proxy spread,
+	// low reasoning effort on temperature=0 classifier calls).
+	BotMode *bool `json:"bot_mode,omitempty"`
+	// DiscordWebhookURL receives batched Blush-styled node health alerts
+	// (dead/429 cooldowns and auto-recheck recoveries).
+	DiscordWebhookURL string `json:"discord_webhook_url,omitempty"`
 	TLSFingerprint       string         `json:"tls_fingerprint,omitempty"`
 	MaxTokensCap         int            `json:"max_tokens_cap,omitempty"`
 	MaxTokensCapPerModel map[string]int `json:"max_tokens_cap_per_model,omitempty"`

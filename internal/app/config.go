@@ -171,6 +171,38 @@ func applyConfig(cfg AppConfig) {
 		s.ForceDisableThinking = cfg.ForceDisableThinking
 		s.ForceFree = cfg.ForceFree
 		s.MaxTokensCap = cfg.MaxTokensCap
+		if rawCap := strings.TrimSpace(os.Getenv("OPENCODE2API_MAX_TOKENS_CAP")); rawCap != "" {
+			if capVal := envIntOr("OPENCODE2API_MAX_TOKENS_CAP", -1); capVal >= 0 {
+				s.MaxTokensCap = capVal
+			}
+		}
+		if rawKeys := strings.TrimSpace(os.Getenv("OPENCODE2API_API_KEYS")); rawKeys != "" {
+			s.ClientAPIKeys = parseClientAPIKeys(rawKeys)
+		} else if cfg.ClientAPIKeys != nil {
+			s.ClientAPIKeys = parseClientAPIKeys(strings.Join(cfg.ClientAPIKeys, ","))
+		}
+		if strings.TrimSpace(os.Getenv("OPENCODE2API_REQUIRE_API_KEY")) != "" {
+			s.RequireAPIKey = envBool("OPENCODE2API_REQUIRE_API_KEY", false)
+		} else if cfg.RequireAPIKey != nil {
+			s.RequireAPIKey = *cfg.RequireAPIKey
+		} else {
+			s.RequireAPIKey = len(s.ClientAPIKeys) > 0
+		}
+		if defEffort := strings.TrimSpace(os.Getenv("OPENCODE2API_DEFAULT_REASONING_EFFORT")); defEffort != "" {
+			s.DefaultReasoningEffort = defEffort
+		} else {
+			s.DefaultReasoningEffort = strings.TrimSpace(cfg.DefaultReasoningEffort)
+		}
+		if strings.TrimSpace(os.Getenv("OPENCODE2API_BOT_MODE")) != "" {
+			s.BotMode = envBool("OPENCODE2API_BOT_MODE", false)
+		} else if cfg.BotMode != nil {
+			s.BotMode = *cfg.BotMode
+		}
+		if webhookURL := strings.TrimSpace(os.Getenv("OPENCODE2API_DISCORD_WEBHOOK")); webhookURL != "" {
+			s.DiscordWebhookURL = webhookURL
+		} else {
+			s.DiscordWebhookURL = strings.TrimSpace(cfg.DiscordWebhookURL)
+		}
 		if cfg.MaxTokensCapPerModel != nil {
 			m := make(map[string]int, len(cfg.MaxTokensCapPerModel))
 			for k, v := range cfg.MaxTokensCapPerModel {
@@ -219,7 +251,9 @@ func applyConfig(cfg AppConfig) {
 	if cfg.Socks5Sticky != nil {
 		socks5Sticky = *cfg.Socks5Sticky
 	}
+	proxiesCopy := append([]Socks5Proxy(nil), socks5Proxies...)
 	socks5Mu.Unlock()
+	syncProxyHealthPool(proxiesCopy)
 
 	if cfg.TLSFingerprint != "" {
 		setTLSFingerprintProfile(cfg.TLSFingerprint)

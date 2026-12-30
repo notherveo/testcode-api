@@ -61,6 +61,19 @@ if ! grep -q '^OPENCODE2API_PASSWORD=' "$ENV_FILE"; then
   upsert OPENCODE2API_PASSWORD "$pw"
   echo "[surfshark-setup] generated OPENCODE2API_PASSWORD in $ENV_FILE"
 fi
+if ! grep -q '^OPENCODE2API_API_KEYS=' "$ENV_FILE"; then
+  if command -v openssl >/dev/null 2>&1; then
+    apikey="rhq_$(openssl rand -hex 20)"
+  else
+    apikey="rhq_$(head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  fi
+  upsert OPENCODE2API_API_KEYS "$apikey"
+  echo "[surfshark-setup] generated OPENCODE2API_API_KEYS in $ENV_FILE"
+fi
+upsert OPENCODE2API_REQUIRE_API_KEY "${OPENCODE2API_REQUIRE_API_KEY:-true}"
+upsert OPENCODE2API_DEFAULT_REASONING_EFFORT "${OPENCODE2API_DEFAULT_REASONING_EFFORT:-medium}"
+upsert OPENCODE2API_MAX_TOKENS_CAP "${OPENCODE2API_MAX_TOKENS_CAP:-4096}"
+upsert OPENCODE2API_BOT_MODE "${OPENCODE2API_BOT_MODE:-true}"
 upsert OPENCODE2API_HTTP_PORT "${OPENCODE2API_HTTP_PORT:-8000}"
 upsert OPENCODE2API_SOCKS5_ADDR "$joined"
 
@@ -73,6 +86,7 @@ for _ in $(seq 1 30); do
   if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
     echo "[surfshark-setup] opencode2api is healthy on 127.0.0.1:${port}"
     echo "[surfshark-setup] admin password: $(grep '^OPENCODE2API_PASSWORD=' "$ENV_FILE" | tail -n1 | cut -d= -f2-)"
+    echo "[surfshark-setup] bot API key(s): $(grep '^OPENCODE2API_API_KEYS=' "$ENV_FILE" | tail -n1 | cut -d= -f2-)"
     exit 0
   fi
   sleep 2

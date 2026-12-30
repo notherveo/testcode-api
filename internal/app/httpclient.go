@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/6Kmfi6HP/opencode2api/internal/config"
 	utls "github.com/refraction-networking/utls"
 	"golang.org/x/net/http2"
 )
@@ -570,8 +571,15 @@ func stickyKeyForRequest(auth UpstreamAuth, bodyMap map[string]any, upstreamHead
 	// 路由,不再覆盖。
 	if stickyByBodyEnabled() && auth.Token == "" {
 		if pck, ok := bodyMap["prompt_cache_key"].(string); ok && strings.TrimSpace(pck) != "" {
+			if config.BotMode() && strings.HasPrefix(auth.Source, "client_key:") {
+				return auth.Source
+			}
 			return "pck:" + pck
 		}
+	}
+
+	if config.BotMode() && strings.HasPrefix(auth.Source, "client_key:") && strings.TrimSpace(ocScope) == "" {
+		return auth.Source
 	}
 
 	for _, raw := range []string{
@@ -692,6 +700,11 @@ func buildProxyClient(proxy Socks5Proxy) *http.Client {
 //
 // 快路径(单域名 + 代理维不需要 sticky 绑定)不产生条目。
 func selectUpstreamTarget(auth UpstreamAuth, bodyMap map[string]any, upstreamHeaders http.Header, ocScope string) (string, *http.Client) {
+	base, client, _ := selectUpstreamTargetWithProxy(auth, bodyMap, upstreamHeaders, ocScope)
+	return base, client
+}
+
+func selectUpstreamTargetWithProxy(auth UpstreamAuth, bodyMap map[string]any, upstreamHeaders http.Header, ocScope string) (string, *http.Client, Socks5Proxy) {
 	paidDirect := auth.tier() == TierPaid && getSocks5PaidDirect()
 	sticky := getSocks5Sticky()
 	key := stickyKeyForRequest(auth, bodyMap, upstreamHeaders, ocScope)
@@ -702,19 +715,15 @@ func selectUpstreamTarget(auth UpstreamAuth, bodyMap map[string]any, upstreamHea
 	baseURLs := upstreamBaseURLs
 	socks5Mu.RUnlock()
 
-	// 快路径：单域名且代理维也不需要 sticky 绑定。跟随下游 OpenCode 会话
-	// 时，即使只有一个上游域名也要保留 sticky entry：这样本地重试能基于
-	// 会话 key 改绑，同时把 x-opencode-session 原样交给上游自行做后端亲和。
-	// OPENCODE2API_STICKY_BY_BODY=1 时若 key 已被提升为 pck:，也强制启用域名
-	// 维 sticky（pck 是内容键，跨 launch 稳定，理应锁定同一出口）。
 	followOCSession := strings.TrimSpace(ocScope) != "" || strings.HasPrefix(key, "pck:")
 	domainSticky := len(baseURLs) > 1 || followOCSession
 	proxySticky := sticky && rr && len(proxies) > 0 && !paidDirect
 	if !domainSticky && !proxySticky {
 		if paidDirect {
-			return baseURLs[0], httpClient
+			return baseURLs[0], httpClient, Socks5Proxy{}
 		}
-		return baseURLs[0], getHTTPClient()
+		client, proxy := getHTTPClientWithProxy()
+		return baseURLs[0], client, proxy
 	}
 
 	entry := lookupOrCreateSticky(key, domainSticky, proxySticky, len(baseURLs), len(proxies), proxies, ocScope)
@@ -722,19 +731,22 @@ func selectUpstreamTarget(auth UpstreamAuth, bodyMap map[string]any, upstreamHea
 	if entry.baseIdx >= 0 {
 		base = baseURLs[entry.baseIdx]
 	}
-	// 代理维未启用 sticky 时，client 每次按当前配置轮询/固定，不缓存。
 	if !proxySticky {
 		if paidDirect {
-			return base, httpClient
+			return base, httpClient, Socks5Proxy{}
 		}
-		return base, getHTTPClient()
+		client, proxy := getHTTPClientWithProxy()
+		return base, client, proxy
 	}
-	// 模板代理：client 字段为 nil，每次请求按 ocScope 展开凭证后新建（不池化）。
+	var selected Socks5Proxy
+	if entry.proxyIdx >= 0 && entry.proxyIdx < len(proxies) {
+		selected = proxies[entry.proxyIdx]
+	}
 	if entry.client == nil && entry.proxyIdx >= 0 && entry.proxyIdx < len(proxies) {
 		expanded := expandProxyCredentials(proxies[entry.proxyIdx], ocScope)
-		return base, buildProxyClient(expanded)
+		return base, buildProxyClient(expanded), selected
 	}
-	return base, entry.client
+	return base, entry.client, selected
 }
 
 // lookupOrCreateSticky 查找或创建会话的 (域名, 代理) 绑定。同一 key 的连续
@@ -750,7 +762,7 @@ func lookupOrCreateSticky(key string, domainSticky, proxySticky bool, nBase, nPr
 	// 若条目已过期则直接落入慢路径重建，不刷新 lastUsed。
 	stickyMu.RLock()
 	if e, ok := stickyEntries[key]; ok {
-		needRebuild := (domainSticky && e.baseIdx < 0) || (proxySticky && e.proxyIdx < 0)
+		needRebuild := (domainSticky && e.baseIdx < 0) || (proxySticky && (e.proxyIdx < 0 || e.proxyIdx >= len(proxies) || !isProxyHealthy(proxies[e.proxyIdx].Addr)))
 		expired := nowNano-e.lastUsed.Load() > ttlNano
 		if !needRebuild && !expired {
 			e.lastUsed.Store(nowNano)
@@ -767,7 +779,7 @@ func lookupOrCreateSticky(key string, domainSticky, proxySticky bool, nBase, nPr
 
 	// 双重检查：其他 goroutine 可能已在我们拿到写锁前完成了创建。
 	if e, ok := stickyEntries[key]; ok {
-		needRebuild := (domainSticky && e.baseIdx < 0) || (proxySticky && e.proxyIdx < 0)
+		needRebuild := (domainSticky && e.baseIdx < 0) || (proxySticky && (e.proxyIdx < 0 || e.proxyIdx >= len(proxies) || !isProxyHealthy(proxies[e.proxyIdx].Addr)))
 		if !needRebuild {
 			e.lastUsed.Store(nowNano)
 			return e
@@ -806,7 +818,8 @@ func lookupOrCreateSticky(key string, domainSticky, proxySticky bool, nBase, nPr
 	}
 	proxyIdx := -1
 	if proxySticky {
-		proxyIdx = int(h % uint32(nProxy))
+		preferred := int(h % uint32(nProxy))
+		proxyIdx, _ = selectHealthyProxyIndex(proxies, preferred)
 	}
 
 	entry := &stickyProxyEntry{baseIdx: baseIdx, proxyIdx: proxyIdx}
@@ -854,35 +867,46 @@ func getSocks5Sticky() bool {
 }
 
 func getHTTPClient() *http.Client {
+	client, _ := getHTTPClientWithProxy()
+	return client
+}
+
+func getHTTPClientWithProxy() (*http.Client, Socks5Proxy) {
 	socks5Mu.RLock()
 	defer socks5Mu.RUnlock()
 
 	if activeSocks5 == "" {
-		return httpClient
+		return httpClient, Socks5Proxy{}
 	}
 
 	if activeSocks5 == socks5RR {
 		if len(socks5Proxies) == 0 {
-			return httpClient
+			return httpClient, Socks5Proxy{}
 		}
-		idx := atomic.AddUint32(&socks5RRIndex, 1) % uint32(len(socks5Proxies))
+		preferred := int(atomic.AddUint32(&socks5RRIndex, 1) % uint32(len(socks5Proxies)))
+		idx, _ := selectHealthyProxyIndex(socks5Proxies, preferred)
 		// 复用单例池：轮询只选代理，不重新建连接池。
-		return getOrBuildProxyClient(socks5Proxies[idx])
+		return getOrBuildProxyClient(socks5Proxies[idx]), socks5Proxies[idx]
 	}
 
 	// 单固定代理：优先查单例池；池中无则按 Addr 查找并缓存。
 	if socks5Client != nil && socks5ClientAddr == activeSocks5 {
-		return socks5Client
+		for i := range socks5Proxies {
+			if socks5Proxies[i].Addr == activeSocks5 {
+				return socks5Client, socks5Proxies[i]
+			}
+		}
+		return socks5Client, Socks5Proxy{Addr: activeSocks5}
 	}
 	for i := range socks5Proxies {
 		if socks5Proxies[i].Addr == activeSocks5 {
 			c := getOrBuildProxyClient(socks5Proxies[i])
 			socks5Client = c
 			socks5ClientAddr = activeSocks5
-			return c
+			return c, socks5Proxies[i]
 		}
 	}
-	return httpClient
+	return httpClient, Socks5Proxy{}
 }
 
 // getHTTPClientForTier 按认证层级选择 HTTP 客户端。
