@@ -74,6 +74,17 @@ func prepareContainer(configPath string) error {
 		return fmt.Errorf("stat config: %w", err)
 	}
 
+	// The config lives on a persistent volume, so a pool grown from a few
+	// Surfshark profiles to 20+ later would otherwise keep using the stale
+	// proxy list written on first boot. OPENCODE2API_SOCKS5_ADDR is the
+	// deployment's source of truth: reconcile the socks5 fields in place on
+	// every start while leaving every other admin-set field untouched.
+	if !createdConfig {
+		if err := syncSocks5ConfigFromEnv(configPath); err != nil {
+			slog.Warn("failed to sync socks5 pool from env", "path", configPath, "error", err)
+		}
+	}
+
 	if os.Geteuid() == 0 {
 		chownTree(containerDataDir)
 		if err := dropContainerPrivileges(); err != nil {
@@ -185,6 +196,79 @@ func writeInitialConfig(path, examplePath string) error {
 		return fmt.Errorf("write initial config: %w", err)
 	}
 	return nil
+}
+
+// syncSocks5ConfigFromEnv rewrites only the socks5_* fields in an existing
+// config.json from OPENCODE2API_SOCKS5_ADDR / OPENCODE2API_SOCKS5_NAME. Other
+// fields (password, aliases, key pool, admin edits) are preserved. No-op when
+// the env var is empty or already matches, so a restart does not rewrite the
+// file needlessly.
+func syncSocks5ConfigFromEnv(path string) error {
+	addrs := parseSocks5Addrs(os.Getenv("OPENCODE2API_SOCKS5_ADDR"))
+	if len(addrs) == 0 {
+		return nil
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return fmt.Errorf("parse config: %w", err)
+	}
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
+
+	baseName := envString("OPENCODE2API_SOCKS5_NAME", "proxy")
+	proxies := make([]map[string]string, 0, len(addrs))
+	for i, addr := range addrs {
+		name := baseName
+		if i > 0 {
+			name = fmt.Sprintf("%s-%d", baseName, i+1)
+		}
+		proxies = append(proxies, map[string]string{
+			"name":     name,
+			"addr":     addr,
+			"username": "",
+			"password": "",
+		})
+	}
+	active := addrs[0]
+	if len(addrs) > 1 {
+		active = socks5RR
+	}
+
+	changed := !jsonEqual(cfg["socks5_proxies"], proxies) ||
+		cfg["active_socks5"] != active ||
+		(len(addrs) > 1 && cfg["socks5_sticky"] != true)
+	if !changed {
+		return nil
+	}
+	cfg["socks5_proxies"] = proxies
+	cfg["active_socks5"] = active
+	if len(addrs) > 1 {
+		cfg["socks5_sticky"] = true
+	}
+
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal config: %w", err)
+	}
+	data = append(data, '\n')
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return fmt.Errorf("write config: %w", err)
+	}
+	slog.Info("socks5 pool synced from env", "path", path, "exits", len(addrs), "active", active)
+	return nil
+}
+
+// jsonEqual compares two values by their canonical JSON encoding.
+func jsonEqual(a, b any) bool {
+	aa, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && string(aa) == string(bb)
 }
 
 // parseSocks5Addrs splits OPENCODE2API_SOCKS5_ADDR into unique non-empty

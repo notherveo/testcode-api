@@ -65,7 +65,7 @@ upsert OPENCODE2API_HTTP_PORT "${OPENCODE2API_HTTP_PORT:-8000}"
 upsert OPENCODE2API_SOCKS5_ADDR "$joined"
 
 echo "[surfshark-setup] ${#sorted[@]} Surfshark profile(s) -> $joined"
-docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build
+docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build --force-recreate
 
 port=$(grep '^OPENCODE2API_HTTP_PORT=' "$ENV_FILE" | tail -n1 | cut -d= -f2)
 port="${port:-8000}"
