@@ -96,6 +96,15 @@ func TestBotModeDefaultsAndCacheKey(t *testing.T) {
 	if k1 == "" || k1 != k2 {
 		t.Fatalf("bot mode prompt_cache_key differed across users: %q vs %q", k1, k2)
 	}
+	k3 := contentPromptCacheKey(map[string]any{
+		"messages": []any{
+			map[string]any{"role": "system", "content": "You are Another Bot."},
+			map[string]any{"role": "user", "content": "hello one"},
+		},
+	})
+	if k3 == "" || k3 == k1 {
+		t.Fatalf("different bot system prompts should produce distinct cache keys: %q vs %q", k1, k3)
+	}
 }
 
 func TestProxyHealthSkipsBurnedAndRechecks(t *testing.T) {

@@ -2060,7 +2060,21 @@ func contentPromptCacheKey(m map[string]any) string {
 	// 第一条 user 消息（chat.messages 或 responses.input）的前 8KB：同一会话
 	// 的首条 user 消息恒定，又是 prompts 中首个动态段——参与哈希才能区分
 	// 不同用户/会话，仅靠 system+tools 会让整个匿名池撞同一 key。
-	if !config.BotMode() {
+	if config.BotMode() {
+		if msgs, ok := m["messages"].([]any); ok {
+			for _, im := range msgs {
+				if mm, ok := im.(map[string]any); ok {
+					role, _ := mm["role"].(string)
+					if role == "system" || role == "developer" {
+						if text := strings.TrimSpace(messageTextContentOf(mm)); text != "" {
+							parts = append(parts, "chat_sys:"+stableInstructionsHead(text))
+							break
+						}
+					}
+				}
+			}
+		}
+	} else {
 		if msgs, ok := m["messages"].([]any); ok {
 			for _, im := range msgs {
 				if mm, ok := im.(map[string]any); ok && mm["role"] == "user" {
