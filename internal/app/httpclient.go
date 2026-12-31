@@ -561,8 +561,20 @@ func stickyKeyForRequest(auth UpstreamAuth, bodyMap map[string]any, upstreamHead
 	base := stickyPublicFallback
 	if auth.Token != "" {
 		base = "tok:" + auth.Token
-	} else if u, ok := bodyMap["user"].(string); ok && u != "" {
-		base = "usr:" + u
+	} else if u, ok := bodyMap["user"].(string); ok && strings.TrimSpace(u) != "" {
+		base = "usr:" + strings.TrimSpace(u)
+	}
+
+	// BotMode serves many Discord users/channels behind one gateway API key and
+	// shared system prompt. Spread traffic across healthy exits per user/channel
+	// (`user` field) instead of collapsing the entire bot key onto a single IP.
+	if config.BotMode() && auth.Token == "" {
+		if u, ok := bodyMap["user"].(string); ok && strings.TrimSpace(u) != "" {
+			return "usr:" + strings.TrimSpace(u)
+		}
+		if strings.TrimSpace(ocScope) != "" {
+			return base + "|oc:" + strings.TrimSpace(ocScope)
+		}
 	}
 
 	// 匿名（免费公共）请求优先以 inject 的 prompt_cache_key 作为 sticky 键：
@@ -571,15 +583,8 @@ func stickyKeyForRequest(auth UpstreamAuth, bodyMap map[string]any, upstreamHead
 	// 路由,不再覆盖。
 	if stickyByBodyEnabled() && auth.Token == "" {
 		if pck, ok := bodyMap["prompt_cache_key"].(string); ok && strings.TrimSpace(pck) != "" {
-			if config.BotMode() && strings.HasPrefix(auth.Source, "client_key:") {
-				return auth.Source
-			}
 			return "pck:" + pck
 		}
-	}
-
-	if config.BotMode() && strings.HasPrefix(auth.Source, "client_key:") && strings.TrimSpace(ocScope) == "" {
-		return auth.Source
 	}
 
 	for _, raw := range []string{

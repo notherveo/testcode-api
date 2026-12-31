@@ -105,6 +105,13 @@ func TestBotModeDefaultsAndCacheKey(t *testing.T) {
 	if k3 == "" || k3 == k1 {
 		t.Fatalf("different bot system prompts should produce distinct cache keys: %q vs %q", k1, k3)
 	}
+
+	botAuth := UpstreamAuth{Mode: AuthRoutePublic, Source: "client_key:0"}
+	sk1 := stickyKeyForRequest(botAuth, map[string]any{"user": "blush:ch1:u1", "prompt_cache_key": k1}, nil, "oc1")
+	sk2 := stickyKeyForRequest(botAuth, map[string]any{"user": "blush:ch1:u2", "prompt_cache_key": k1}, nil, "oc2")
+	if sk1 == sk2 {
+		t.Fatalf("bot mode sticky keys should spread distinct users across exits: %q vs %q", sk1, sk2)
+	}
 }
 
 func TestProxyHealthSkipsBurnedAndRechecks(t *testing.T) {
