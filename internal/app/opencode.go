@@ -969,7 +969,7 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 		resp, err := client.Do(up)
 		durationMs := time.Since(attemptStart).Milliseconds()
 		if err != nil {
-			if selectedProxy.Addr != "" {
+			if selectedProxy.Addr != "" && ctx.Err() == nil {
 				markProxyDead(selectedProxy, err, false)
 			}
 			lastErr = err
@@ -1139,6 +1139,9 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 					"new_session", newState.sessionID,
 					"new_project_id", newState.projectID)
 				sessionState = newState
+				if fresh := freeTierRequestProjectID(modelID); fresh != "" {
+					requestProjectID = fresh
+				}
 				invalidateUpstreamTarget(targetAuth, bodyMap, upstreamHeaders, ocSession)
 				if ocSessionMapEnabled() {
 					if key := downstreamSessionKey(auth, bodyMap, upstreamHeaders); key != "" {
@@ -1160,6 +1163,12 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 		// 单出口/多域名场景保留 attempt>=1 才解绑，兼容既有 prompt 缓存亲和契约。
 		if multiProxy || attempt >= 1 {
 			invalidateUpstreamTarget(targetAuth, bodyMap, upstreamHeaders, ocSession)
+		}
+		if multiProxy && resp.StatusCode == http.StatusTooManyRequests && !ocSessionClientSpecified {
+			if fresh := freeTierRequestProjectID(modelID); fresh != "" {
+				requestProjectID = fresh
+			}
+			ocSession = newOCSessionID()
 		}
 		client.CloseIdleConnections()
 		retryCount++
