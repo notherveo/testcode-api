@@ -52,7 +52,7 @@ func bunClientHelloSpec(alpn []string) *utls.ClientHelloSpec {
 			&utls.ExtendedMasterSecretExtension{},
 			&utls.RenegotiationInfoExtension{Renegotiation: utls.RenegotiateOnceAsClient},
 			&utls.SupportedCurvesExtension{Curves: []utls.CurveID{
-				utls.X25519MLKEM768, utls.CurveX25519, utls.CurveSECP256R1, utls.CurveP384,
+				utls.CurveX25519, utls.CurveSECP256R1, utls.CurveP384,
 			}},
 			&utls.SupportedPointsExtension{SupportedPoints: []byte{0}},
 			&utls.SessionTicketExtension{},
@@ -73,7 +73,6 @@ func bunClientHelloSpec(alpn []string) *utls.ClientHelloSpec {
 			}},
 			&utls.SCTExtension{},
 			&utls.KeyShareExtension{KeyShares: []utls.KeyShare{
-				{Group: utls.X25519MLKEM768},
 				{Group: utls.CurveX25519},
 			}},
 			&utls.PSKKeyExchangeModesExtension{Modes: []uint8{utls.PskModeDHE}},

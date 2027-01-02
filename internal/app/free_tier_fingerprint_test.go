@@ -63,7 +63,7 @@ func firstIndex(names []string, target string) int {
 func assertFreeTierToolsPresent(t *testing.T, sent map[string]any) []string {
 	t.Helper()
 	names := toolNames(t, sent)
-	for _, want := range []string{"edit", "execute", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "patch"} {
+	for _, want := range []string{"edit", "glob", "grep", "question", "read", "shell", "skill", "subagent", "websearch", "write", "execute"} {
 		if firstIndex(names, want) < 0 {
 			t.Fatalf("missing manifest tool %q, got tools order %v", want, names)
 		}

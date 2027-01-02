@@ -197,7 +197,7 @@ const (
 	ocMinFreeTierVersion = "2.0.0"
 	// ocDefaultFreeTierVersion 是 npm 拉取失败时的回退版本,高于下限
 	// 且贴近实测当前上游最新版(2026-10-14 @opencode/cli latest = 2.0.29)。
-	ocDefaultFreeTierVersion = "2.0.29"
+	ocDefaultFreeTierVersion = "2.7.0"
 )
 
 // normalizeOCVersion 保证 UA 版本号不低于 ocMinFreeTierVersion,
@@ -710,12 +710,10 @@ func buildOCRequestWithSubpathAndProject(modelID string, bodyMap map[string]any,
 	// tools"≠"实际发送的 tools"。免费层且无 token 时按终态 bodyMap 重算
 	// content key;客户端显式 key 与 session key (oc2api:<session>) 不动。
 	// 同输入→同终态→同 key,跨轮稳定;仅首轮 key 值相对之前变化一次。
-	if isFreeModel(modelID) && auth.Token == "" {
-		if key, _ := bodyMap["prompt_cache_key"].(string); key == "" || strings.HasPrefix(key, "oc2api:csha:") {
-			if recalculated := contentPromptCacheKey(bodyMap); recalculated != "" {
-				bodyMap["prompt_cache_key"] = recalculated
-			}
-		}
+	// The official CLI sends no prompt_cache_key; the free-tier gate compares
+	// the top-level key set, so free requests must not carry one either.
+	if isFreeModel(modelID) {
+		delete(bodyMap, "prompt_cache_key")
 	}
 	tryBody, err := json.Marshal(bodyMap)
 	if err != nil {
@@ -835,9 +833,9 @@ func hasAnyHealthyProxySnapshot() bool {
 }
 
 const (
-	maxUpstreamRetries    = 3
-	maxMultiProxyRetries  = 12
-	max401Retries         = 3
+	maxUpstreamRetries   = 3
+	maxMultiProxyRetries = 12
+	max401Retries        = 3
 )
 
 func maxAttemptsForUpstreamStatus(status int) int {
@@ -905,6 +903,15 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 	var lastBaseURL string
 	var sessionRotated bool
 	multiProxy, proxyCount := hasMultiProxyPool()
+	// An env HTTP(S)_PROXY is usually a rotating endpoint: each fresh tunnel
+	// (after CloseIdleConnections) exits from a new IP. Treat it like a
+	// multi-exit pool so 429 retries hop exits immediately instead of backing
+	// off on the same limited exit.
+	rotatingEnvProxy := !multiProxy && envProxyActive()
+	if rotatingEnvProxy {
+		multiProxy = true
+		proxyCount = maxMultiProxyRetries
+	}
 	effectiveRetries := maxUpstreamRetries
 	if multiProxy {
 		effectiveRetries = max(maxUpstreamRetries, min(proxyCount, maxMultiProxyRetries))
@@ -1115,7 +1122,7 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 		// 429 重试退避：多出口代理池有健康节点时零延迟直接切换健康节点；
 		// 仅在单出口或全池冷却时退避，避免无效空转。
 		if resp.StatusCode == http.StatusTooManyRequests {
-			skipBackoff := multiProxy && hasAnyHealthyProxySnapshot()
+			skipBackoff := rotatingEnvProxy || (multiProxy && hasAnyHealthyProxySnapshot())
 			if !skipBackoff {
 				if backoff := upstream429Backoff(attempt, resp.Header.Get("Retry-After")); backoff > 0 {
 					backoffArgs := []any{

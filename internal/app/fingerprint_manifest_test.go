@@ -41,7 +41,7 @@ func TestFreeTierFingerprint_PreambleAndManifest(t *testing.T) {
 		t.Fatalf("preamble missing <env> block: %s", text[:min(80, len(text))])
 	}
 	names := toolNames(t, sent)
-	want := []string{"edit", "execute", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "patch"}
+	want := []string{"edit", "glob", "grep", "question", "read", "shell", "skill", "subagent", "websearch", "write", "execute"}
 	if len(names) < len(want) {
 		t.Fatalf("tools = %v, want manifest prefix %v", names, want)
 	}
@@ -50,8 +50,8 @@ func TestFreeTierFingerprint_PreambleAndManifest(t *testing.T) {
 			t.Fatalf("tools = %v, want prefix %v", names, want)
 		}
 	}
-	if sent["tool_choice"] != "none" {
-		t.Fatalf("tool_choice = %#v, want none for a caller with no tools", sent["tool_choice"])
+	if _, ok := sent["tool_choice"]; ok {
+		t.Fatalf("tool_choice = %#v, want absent for a caller with no tools", sent["tool_choice"])
 	}
 }
 
@@ -93,9 +93,6 @@ func TestAgentPreambleFor_UsesLiveEnvironment(t *testing.T) {
 	}
 	if want := "Today's date: " + time.Now().UTC().Format("Mon Jan 02 2006"); !strings.Contains(got, want) {
 		t.Fatalf("preamble missing live date %q", want)
-	}
-	if !strings.Contains(got, "You are powered by the model named big-pickle-free. The exact model ID is opencode/big-pickle-free") {
-		t.Fatal("preamble model id was not patched")
 	}
 	if strings.Contains(got, "Sun Oct 25 2026") {
 		t.Fatal("preamble still carries the captured date")

@@ -162,7 +162,7 @@ func newUTLSTransport(dialContext func(ctx context.Context, network, addr string
 		off := &http.Transport{
 			DialContext:           dialContext,
 			TLSHandshakeTimeout:   5 * time.Second,
-			ResponseHeaderTimeout: 10 * time.Second,
+			ResponseHeaderTimeout: 60 * time.Second,
 			MaxIdleConns:          500,
 			MaxIdleConnsPerHost:   100,
 			MaxConnsPerHost:       200,
@@ -266,7 +266,7 @@ func newUTLSTransport(dialContext func(ctx context.Context, network, addr string
 			}
 			return uconn, nil
 		},
-		ResponseHeaderTimeout: 10 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
 		MaxIdleConns:          500,
 		MaxIdleConnsPerHost:   100,
 		MaxConnsPerHost:       200,

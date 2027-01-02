@@ -867,8 +867,8 @@ func TestResponsesConvertChatUsageAddsCachedTokensWhenPromptDetailsLackIt(t *tes
 // 字段,Console 等按严格 schema 校验的上游会以 unknown parameter 整包 400)。
 // prompt_cache_key/retention 仍注入,继续命中 zen 前缀缓存。
 func TestApplyResponsesCacheHintsSkipsTopLevelCacheControl(t *testing.T) {
-	base := []byte(`{"model":"muse-spark-1.3-contributor-free","input":[{"role":"user","content":"hi"}]}`)
-	out := applyResponsesCacheHintsToRawBody(base, "muse-spark-1.3-contributor-free", context.Background())
+	base := []byte(`{"model":"muse-spark-1.3","input":[{"role":"user","content":"hi"}]}`)
+	out := applyResponsesCacheHintsToRawBody(base, "muse-spark-1.3", context.Background())
 	var m map[string]any
 	if err := json.Unmarshal(out, &m); err != nil {
 		t.Fatal(err)

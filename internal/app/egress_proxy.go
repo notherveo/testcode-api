@@ -48,6 +48,20 @@ func egressProxyFor(target string) (*url.URL, error) {
 	return cfg.ProxyFunc()(&url.URL{Scheme: "https", Host: target})
 }
 
+// envProxyActive reports whether the environment HTTP(S) proxy is the active
+// egress path: no explicit active_socks5 override, and HTTPS_PROXY/HTTP_PROXY
+// resolves to a usable proxy for the upstream host.
+func envProxyActive() bool {
+	socks5Mu.RLock()
+	active := activeSocks5
+	socks5Mu.RUnlock()
+	if active != "" {
+		return false
+	}
+	pu, err := egressProxyFor("opencode.ai:443")
+	return err == nil && pu != nil
+}
+
 // validateProxyEnv 检查一条代理环境变量是否是可用端点。
 // 允许省略 scheme（httpproxy 会给它补 http://）。
 func validateProxyEnv(raw string) error {

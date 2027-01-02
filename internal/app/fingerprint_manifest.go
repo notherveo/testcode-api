@@ -34,19 +34,11 @@ var opencodeToolsV2JSON []byte
 
 // opencodePromptMarker 是官方 prompt 的首行。system 文本已以此开头时视为
 // OpenCode 自己（或串联的代理）的请求，不再重复前置。
-const opencodePromptMarker = "You are opencode, an interactive CLI tool"
+const opencodePromptMarker = "You are an AI agent running in OpenCode"
 
-// opencodeSkills is the built-in skill listing the CLI appends after its
-// environment block. It is static, so it is part of the injected prompt.
-const opencodeSkills = `Skills provide specialized instructions and workflows for specific tasks.
-Use the skill tool to load a skill when a task matches its description.
-<available_skills>
-  <skill>
-    <name>customize-opencode</name>
-    <description>Use ONLY when the user is editing or creating opencode's own configuration: opencode.json, opencode.jsonc, files under .opencode/, or files under ~/.config/opencode/. Also use when creating or fixing opencode agents, subagents, skills, plugins, MCP servers, or permission rules. Do not use for the user's own application code, or for any project that is not configuring opencode itself.</description>
-    <location>&lt;built-in&gt;</location>
-  </skill>
-</available_skills>`
+// opencodeSkills is empty: the 2.7 CLI prompt already embeds its skill
+// listing in fingerprint/opencode-prompt-v2.txt (captured 2027-01-01).
+const opencodeSkills = ""
 
 var (
 	opencodeEnvOnce sync.Once
@@ -67,24 +59,25 @@ func opencodeEnvironment(model string) string {
 		}
 		opencodeWorkDir = directory
 	})
-	apiModel := strings.TrimSpace(strings.TrimPrefix(model, "opencode/"))
-	if apiModel == "" {
-		apiModel = "unknown"
-	}
+	_ = model
 	platform := runtime.GOOS
 	if platform == "windows" {
 		platform = "win32"
 	}
+	tmpDir := filepath.Join(os.TempDir(), "opencode")
 	return strings.Join([]string{
-		"You are powered by the model named " + apiModel + ". The exact model ID is opencode/" + apiModel,
+		"Today's date: " + time.Now().UTC().Format("Mon Jan 02 2006"),
+		"",
 		"Here is some useful information about the environment you are running in:",
 		"<env>",
 		"  Working directory: " + opencodeWorkDir,
 		"  Workspace root folder: " + opencodeWorkDir,
-		"  Is directory a git repo: yes",
+		"  Is directory a git repo: no",
 		"  Platform: " + platform,
-		"  Today's date: " + time.Now().UTC().Format("Mon Jan 02 2006"),
 		"</env>",
+		"",
+		"Prefer " + tmpDir + " over generic system temporary directories such as /tmp; it is pre-created and approved for external access.",
+		"When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.opencode.session.move` and make the worktree the session's working directory.",
 	}, "\n")
 }
 
@@ -95,6 +88,9 @@ func opencodeEnvironment(model string) string {
 func agentPreambleFor(modelID string) string {
 	if opencodePromptV2 == "" {
 		return ""
+	}
+	if opencodeSkills == "" {
+		return opencodePromptV2 + opencodeEnvironment(modelID)
 	}
 	return opencodePromptV2 + opencodeEnvironment(modelID) + "\n" + opencodeSkills
 }
@@ -128,8 +124,8 @@ var agentToolMap = map[string]agentToolSpec{
 // opencodeToolOrder is the official 2.x manifest order. It is fixed so the
 // injected prefix stays byte-stable across requests.
 var opencodeToolOrder = []string{
-	"edit", "execute", "glob", "grep", "question", "read", "shell",
-	"skill", "subagent", "webfetch", "websearch", "write", "patch",
+	"edit", "glob", "grep", "question", "read", "shell",
+	"skill", "subagent", "websearch", "write", "execute",
 }
 
 // agentManifestChat 是 manifest 的 chat 形状（{"type":"function","function":{...}}），
@@ -402,16 +398,11 @@ func applyAgentManifest(bodyMap map[string]any, subpath string) (callerHasTools 
 	bodyMap["tools"] = merged
 	rewriteAliasedToolReferences(bodyMap, subpath, aliases)
 	if !callerHasTools {
-		// 无工具调用方：manifest 只为过门禁，答案必须是文本。
-		// /responses 只接受 "auto"，故删除；messages 用 Anthropic 对象形。
-		switch subpath {
-		case "responses":
-			delete(bodyMap, "tool_choice")
-		case "messages":
-			bodyMap["tool_choice"] = map[string]any{"type": "none"}
-		default:
-			bodyMap["tool_choice"] = "none"
-		}
+		// 无工具调用方：manifest 只为过门禁,答案必须是文本。
+		// The real CLI omits tool_choice entirely when the caller passed no
+		// tools (captured 2.7.0 body, 2027-01-01), and the gate compares key
+		// sets, so drop it on every protocol instead of injecting "none".
+		delete(bodyMap, "tool_choice")
 	}
 	return callerHasTools
 }

@@ -301,7 +301,7 @@ func TestCallOpenCodeEndpoint429KeepsStickyFirstThenRotates(t *testing.T) {
 	}
 }
 
-func TestPromptCacheKeyRecomputedAfterFingerprint(t *testing.T) {
+func TestPromptCacheKeyStrippedAfterFingerprint(t *testing.T) {
 	// FIX-1: key 与终态对齐。handler 层按指纹前的 tools 算出 content key,
 	// buildOCRequestWithSubpathAndState 内指纹追加 stub 后必须重算,否则
 	// "哈希用的 tools"≠"实际发送的 tools",key 指向的分片与前缀对不上。
@@ -324,18 +324,13 @@ func TestPromptCacheKeyRecomputedAfterFingerprint(t *testing.T) {
 		t.Fatalf("build request: %v", err)
 	}
 	_ = req1
-	keyAfter, _ := bodyMap["prompt_cache_key"].(string)
-	want := contentPromptCacheKey(bodyMap)
-	if keyAfter == "" || keyAfter != want {
-		t.Fatalf("prompt_cache_key = %q, want recomputed %q", keyAfter, want)
+	// Official 2.7 CLI sends no prompt_cache_key and the free-tier gate
+	// compares the top-level key set, so free requests must carry none.
+	if _, ok := bodyMap["prompt_cache_key"]; ok {
+		t.Fatalf("prompt_cache_key = %q, want absent for free model", bodyMap["prompt_cache_key"])
 	}
-	if keyAfter == preKey {
-		t.Fatalf("prompt_cache_key unchanged after fingerprint mutation (pre=%q)", preKey)
-	}
-	// 幂等:终态 body 再走一次, key 不变。
-	again := contentPromptCacheKey(bodyMap)
-	if again != keyAfter {
-		t.Fatalf("recomputed key unstable: %q vs %q", again, keyAfter)
+	if preKey == "" {
+		t.Fatal("precondition: handler computed a content key before fingerprint")
 	}
 }
 

@@ -1645,17 +1645,22 @@ func convertRequest(req *OpenAIRequest) map[string]any {
 	// 缓存增强:向 zen 上游显式声明 prompt 前缀缓存的保留时长。
 	// 上游默认约 5 分钟(in_memory),agent 任务间歇易过期,导致缓存难命中;
 	// 注入 retention 后拉长到 24h。客户端显式传入的值(extra_body)优先。
-	if retention := config.PromptCacheRetention(); retention != "" && retention != "off" {
-		if _, exists := converted["prompt_cache_retention"]; !exists {
-			converted["prompt_cache_retention"] = retention
+	// Free-tier gate compares the body shape against the official CLI, and the
+	// CLI sends neither prompt_cache_retention nor cache_control. Any extra
+	// top-level field trips the fingerprint check and returns 429.
+	if !isFreeModel(req.Model) {
+		if retention := config.PromptCacheRetention(); retention != "" && retention != "off" {
+			if _, exists := converted["prompt_cache_retention"]; !exists {
+				converted["prompt_cache_retention"] = retention
+			}
 		}
-	}
-	// Anthropic 风格 cache_control 断点:对接受该字段的模型(排除 GLM/Zhipu)
-	// 显式标记缓存断点并拉长 TTL。对不支持的上游,zen 网关负责剥离;
-	// DeepSeek 等自动前缀缓存不受影响(实测追加字段后命中率一致)。
-	if config.CacheBreakpoints() && !rejectsCacheControl(req.Model) {
-		if _, exists := converted["cache_control"]; !exists {
-			converted["cache_control"] = map[string]any{"type": "ephemeral", "ttl": "1h"}
+		// Anthropic 风格 cache_control 断点:对接受该字段的模型(排除 GLM/Zhipu)
+		// 显式标记缓存断点并拉长 TTL。对不支持的上游,zen 网关负责剥离;
+		// DeepSeek 等自动前缀缓存不受影响(实测追加字段后命中率一致)。
+		if config.CacheBreakpoints() && !rejectsCacheControl(req.Model) {
+			if _, exists := converted["cache_control"]; !exists {
+				converted["cache_control"] = map[string]any{"type": "ephemeral", "ttl": "1h"}
+			}
 		}
 	}
 	return converted
@@ -1722,6 +1727,9 @@ func applyResponsesCacheHintsToRawBody(body []byte, modelID string, ctx context.
 // 为 true 且模型不拒绝该字段时追加顶层 cache_control breakpoint（已知 GLM/Zhipu
 // 等拒绝该字段的模型除外）。用于原生透传与翻译路径的 post-marshal 注入。
 func applyCacheHintsToRawBodyOpts(body []byte, modelID string, ctx context.Context, enableCacheControl bool) []byte {
+	if isFreeModel(modelID) {
+		return body
+	}
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {
 		return body
