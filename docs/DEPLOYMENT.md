@@ -6,6 +6,8 @@
 
 用 Surfshark WireGuard 多出口池替代 WARP 的 VPS 部署见 [`deploy/surfshark/README.md`](../deploy/surfshark/README.md)（提供 `setup.sh`，按 `.conf` 数量生成 SOCKS5 轮询列表）。
 
+用单个轮换 HTTP 代理出口（`HTTPS_PROXY` CONNECT + Basic auth）替代 SOCKS5 池的 VPS 部署见 [`deploy/crawlproxy/README.md`](../deploy/crawlproxy/README.md)（`OPENCODE2API_SOCKS5_ADDR=""` 会清掉 config.json 里残留的 socks5 池）。
+
 ## 使用 release 二进制
 
 从 GitHub Releases 下载对应系统的包：

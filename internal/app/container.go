@@ -201,12 +201,20 @@ func writeInitialConfig(path, examplePath string) error {
 // syncSocks5ConfigFromEnv rewrites only the socks5_* fields in an existing
 // config.json from OPENCODE2API_SOCKS5_ADDR / OPENCODE2API_SOCKS5_NAME. Other
 // fields (password, aliases, key pool, admin edits) are preserved. No-op when
-// the env var is empty or already matches, so a restart does not rewrite the
+// the env var is unset or already matches, so a restart does not rewrite the
 // file needlessly.
+//
+// An explicitly set but empty OPENCODE2API_SOCKS5_ADDR clears a pool persisted
+// in config.json by an earlier deployment, letting the environment HTTP(S)
+// proxy egress take over (deploy/crawlproxy sets it empty on purpose).
 func syncSocks5ConfigFromEnv(path string) error {
-	addrs := parseSocks5Addrs(os.Getenv("OPENCODE2API_SOCKS5_ADDR"))
+	rawAddrs, present := os.LookupEnv("OPENCODE2API_SOCKS5_ADDR")
+	addrs := parseSocks5Addrs(rawAddrs)
 	if len(addrs) == 0 {
-		return nil
+		if !present {
+			return nil
+		}
+		return clearSocks5Config(path)
 	}
 
 	raw, err := os.ReadFile(path)
@@ -261,6 +269,41 @@ func syncSocks5ConfigFromEnv(path string) error {
 		return fmt.Errorf("write config: %w", err)
 	}
 	slog.Info("socks5 pool synced from env", "path", path, "exits", len(addrs), "active", active)
+	return nil
+}
+
+// clearSocks5Config removes socks5_proxies and empties active_socks5 in an
+// existing config.json so the gateway falls back to the environment HTTP(S)
+// proxy (or direct). No-op when the config has no pool configured.
+func clearSocks5Config(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return fmt.Errorf("parse config: %w", err)
+	}
+	if cfg == nil {
+		return nil
+	}
+	active, _ := cfg["active_socks5"].(string)
+	proxies, _ := cfg["socks5_proxies"].([]any)
+	if active == "" && len(proxies) == 0 {
+		return nil
+	}
+	delete(cfg, "socks5_proxies")
+	cfg["active_socks5"] = ""
+
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal config: %w", err)
+	}
+	data = append(data, '\n')
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return fmt.Errorf("write config: %w", err)
+	}
+	slog.Info("socks5 pool cleared from env", "path", path)
 	return nil
 }
 

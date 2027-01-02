@@ -132,6 +132,58 @@ func TestWriteInitialConfig_SOCKS5MultiAddr(t *testing.T) {
 	}
 }
 
+func TestSyncSocks5ConfigFromEnv_ClearsPoolWhenEnvExplicitlyEmpty(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	initial := "{\n  \"admin_password\": \"keep-me\",\n  \"active_socks5\": \"__round_robin__\",\n  \"socks5_proxies\": [{\"name\": \"surfshark\", \"addr\": \"surfshark-egress:1080\"}],\n  \"socks5_sticky\": true\n}\n"
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OPENCODE2API_SOCKS5_ADDR", "")
+
+	if err := syncSocks5ConfigFromEnv(path); err != nil {
+		t.Fatalf("syncSocks5ConfigFromEnv = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("invalid JSON after clear: %v\n%s", err, data)
+	}
+	if got := cfg["active_socks5"]; got != "" {
+		t.Errorf("active_socks5 = %q, want empty", got)
+	}
+	if _, ok := cfg["socks5_proxies"]; ok {
+		t.Errorf("socks5_proxies still present: %v", cfg["socks5_proxies"])
+	}
+	if cfg["admin_password"] != "keep-me" {
+		t.Errorf("admin_password = %v, want keep-me", cfg["admin_password"])
+	}
+}
+
+func TestSyncSocks5ConfigFromEnv_EmptyEnvNoopOnCleanConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	initial := "{\"admin_password\":\"keep-me\"}\n"
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OPENCODE2API_SOCKS5_ADDR", "")
+
+	if err := syncSocks5ConfigFromEnv(path); err != nil {
+		t.Fatalf("syncSocks5ConfigFromEnv = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != initial {
+		t.Errorf("clean config rewritten: %q", data)
+	}
+}
+
 func TestProbeHealth(t *testing.T) {
 	var gotPath string
 	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

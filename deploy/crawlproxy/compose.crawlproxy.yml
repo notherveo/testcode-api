@@ -1,0 +1,41 @@
+# VPS stack: opencode2api gateway routed through a single rotating HTTP proxy.
+#
+# Replaces the Surfshark WireGuard egress pool (deploy/surfshark). The gateway's
+# built-in env proxy path issues HTTPS CONNECT with Proxy-Authorization: Basic
+# for every new tunnel, and the upstream rotates the exit IP per tunnel.
+#
+# OPENCODE2API_SOCKS5_ADDR is set explicitly empty: the container bootstrap
+# treats an empty-but-present value as "clear any socks5 pool persisted in
+# config.json", so HTTPS_PROXY below becomes the active egress path even when
+# the /data volume was first created by the Surfshark stack.
+services:
+  opencode2api:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: opencode2api
+    restart: unless-stopped
+    pids_limit: -1
+    ports:
+      - "${OPENCODE2API_HTTP_PORT:-8000}:8000"
+    environment:
+      OPENCODE2API_PORT: "8000"
+      OPENCODE2API_PASSWORD: ${OPENCODE2API_PASSWORD:-change-me}
+      OPENCODE2API_SOCKS5_ADDR: ""
+      HTTPS_PROXY: ${CRAWL_PROXY_URL:?set CRAWL_PROXY_URL in .env}
+      HTTP_PROXY: ${CRAWL_PROXY_URL:?set CRAWL_PROXY_URL in .env}
+      NO_PROXY: ${NO_PROXY_LIST:-localhost,127.0.0.1,::1}
+      # Route every request to free-tier models, and list only free models.
+      OPENCODE2API_FORCE_FREE: "true"
+      # Bot API key gate + reasoning/cache defaults + Discord node monitor webhook.
+      OPENCODE2API_API_KEYS: ${OPENCODE2API_API_KEYS:-}
+      OPENCODE2API_REQUIRE_API_KEY: ${OPENCODE2API_REQUIRE_API_KEY:-true}
+      OPENCODE2API_DEFAULT_REASONING_EFFORT: ${OPENCODE2API_DEFAULT_REASONING_EFFORT:-medium}
+      OPENCODE2API_MAX_TOKENS_CAP: ${OPENCODE2API_MAX_TOKENS_CAP:-4096}
+      OPENCODE2API_BOT_MODE: ${OPENCODE2API_BOT_MODE:-true}
+      OPENCODE2API_DISCORD_WEBHOOK: ${OPENCODE2API_DISCORD_WEBHOOK:-}
+    volumes:
+      - opencode2api-data:/data
+
+volumes:
+  opencode2api-data:
