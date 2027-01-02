@@ -908,6 +908,7 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 	// multi-exit pool so 429 retries hop exits immediately instead of backing
 	// off on the same limited exit.
 	rotatingEnvProxy := !multiProxy && envProxyActive()
+	rotateProxyPerRequest := rotatingEnvProxy && envProxyRotatePerRequest()
 	if rotatingEnvProxy {
 		multiProxy = true
 		proxyCount = maxMultiProxyRetries
@@ -971,6 +972,11 @@ func callOpenCodeEndpoint(ctx context.Context, endpointSubpath string, upstreamB
 		if logging.IsDebug() {
 			savedReqBody, _ = io.ReadAll(up.Body)
 			up.Body = io.NopCloser(bytes.NewReader(savedReqBody))
+		}
+		if rotateProxyPerRequest {
+			// Drop pooled tunnels so the rotating HTTP proxy dials a new
+			// CONNECT (fresh exit IP) for every upstream attempt.
+			client.CloseIdleConnections()
 		}
 		attemptStart := time.Now()
 		resp, err := client.Do(up)

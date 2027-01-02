@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
@@ -60,6 +61,22 @@ func envProxyActive() bool {
 	}
 	pu, err := egressProxyFor("opencode.ai:443")
 	return err == nil && pu != nil
+}
+
+// envProxyRotatePerRequest reports whether every upstream attempt should use
+// a fresh proxy tunnel (and therefore a fresh exit IP on rotating endpoints)
+// instead of holding one keep-alive tunnel until the upstream rate-limits it.
+// Enabled with OPENCODE2API_HTTP_PROXY_ROTATE=request|1|true|always.
+func envProxyRotatePerRequest() bool {
+	if !envProxyActive() {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("OPENCODE2API_HTTP_PROXY_ROTATE"))) {
+	case "request", "1", "true", "always", "per_request":
+		return true
+	default:
+		return false
+	}
 }
 
 // validateProxyEnv 检查一条代理环境变量是否是可用端点。
